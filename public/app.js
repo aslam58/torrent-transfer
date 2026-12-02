@@ -1,0 +1,22 @@
+const $=s=>document.querySelector(s),message=$('#message');
+const bytes=n=>{if(!n)return '0 B';const i=Math.min(3,Math.floor(Math.log(n)/Math.log(1024)));return `${(n/1024**i).toFixed(i?1:0)} ${['B','KB','MB','GB'][i]}`;};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(route,data){const r=await fetch(`/api/${route}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const result=await r.json();if(!r.ok)throw Error(result.error);return result;}
+async function action(route,data){try{message.textContent='';await api(route,data);await refresh();}catch(e){message.textContent=e.message;}}
+async function upload(file){if(!file)return;if(!file.name.toLowerCase().endsWith('.torrent')){message.textContent='Please choose a .torrent file.';return;}if(file.size>6*1024*1024){message.textContent='Maximum torrent size is 6 MB.';return;}const buffer=new Uint8Array(await file.arrayBuffer());let binary='';for(const b of buffer)binary+=String.fromCharCode(b);await action('add',{name:file.name,torrent:btoa(binary)});$('#file').value='';}
+$('#file').addEventListener('change',e=>upload(e.target.files[0]));
+$('#drop').addEventListener('dragover',e=>{e.preventDefault();$('#drop').classList.add('drag');});
+$('#drop').addEventListener('dragleave',()=>$('#drop').classList.remove('drag'));
+$('#drop').addEventListener('drop',e=>{e.preventDefault();$('#drop').classList.remove('drag');upload(e.dataTransfer.files[0]);});
+$('#magnet-form').addEventListener('submit',async e=>{e.preventDefault();await action('add',{magnet:$('#magnet').value.trim()});});
+const cards=new Map();
+function render(j){
+ let card=cards.get(j.id);if(!card){card=document.createElement('article');card.className='job';card.dataset.id=j.id;$('#jobs').append(card);cards.set(j.id,card);}
+ const existing=card.querySelector('.files');const checked=existing?[...card.querySelectorAll('input:checked')].map(x=>+x.value):null;const open=existing?.open;
+ const status=j.error?'Error':!j.ready?'Fetching metadata…':!j.started?'Ready · choose files':j.paused?'Paused':j.files.filter(f=>f.selected).every(f=>f.progress===1)?'Complete · seeding':'Downloading';
+ card.innerHTML=`<div class="job-head"><div><h3>${esc(j.name)}</h3><span class="muted">${status}</span></div><strong>${Math.floor(j.progress*100)}%</strong></div>${j.error?`<p class="error">${esc(j.error)}</p>`:''}<div class="progress"><div class="fill"></div></div><div class="stats"><span>↓ ${bytes(j.speed)}/s</span><span>↑ ${bytes(j.upload)}/s</span><span>${j.peers} peers</span></div>${j.ready?`<details class="files" ${open||!j.started?'open':''}><summary>${j.files.length} files</summary>${j.files.map(f=>`<label class="file-row"><input type="checkbox" value="${f.index}" ${(checked?checked.includes(f.index):f.selected)?'checked':''} ${j.started?'disabled':''}><span>${esc(f.name)}</span><small>${bytes(f.length)} · ${Math.floor(f.progress*100)}%</small></label>`).join('')}</details>`:''}<div class="actions">${j.ready&&!j.error?j.started?`<button data-action="${j.paused?'resume':'pause'}" class="secondary">${j.paused?'Resume':'Pause'}</button>`:'<button data-action="start">Download selected ↘</button>':''}<button data-action="remove" class="remove">Remove transfer</button></div>`;
+ card.querySelector('.fill').style.width=`${j.progress*100}%`;
+}
+$('#jobs').addEventListener('click',e=>{const button=e.target.closest('[data-action]');if(!button)return;const card=button.closest('.job');const data={id:card.dataset.id};if(button.dataset.action==='start')data.files=[...card.querySelectorAll('input:checked')].map(x=>+x.value);action(button.dataset.action,data);});
+async function refresh(){try{const r=await fetch('/api/state');if(!r.ok)throw Error('Connection failed');const state=await r.json();$('#connection').textContent='● Local engine connected';$('#destination').textContent=state.destination;$('#count').textContent=state.jobs.length;const ids=new Set(state.jobs.map(j=>j.id));for(const[id,card]of cards)if(!ids.has(id)){card.remove();cards.delete(id);}$('#jobs .empty')?.remove();state.jobs.forEach(render);if(!state.jobs.length)$('#jobs').innerHTML='<div class="empty">Your next transfer starts above.<br><br>No files in the queue yet.</div>';}catch{$('#connection').textContent='Engine offline · restart the app';}}
+refresh();setInterval(()=>{if(!document.querySelector('.files:hover')&&!document.querySelector('.job :focus'))refresh();},1000);
